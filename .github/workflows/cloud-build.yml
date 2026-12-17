@@ -2,7 +2,13 @@ name: Cloud Build
 
 on:
   push:
+    branches:
+      - main
+  workflow_dispatch:
 
+concurrency:
+  group: cloud-build-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -38,16 +44,13 @@ jobs:
         env:
           ARCH: ${{ matrix.arch }}-${{ matrix.sdk }}
           FEEDNAME: passwall_packages
-          PACKAGES: luci-app-passwall
+          PACKAGES: luci-app-passwall xray-core sing-box v2ray-geodata
           NO_REFRESH_CHECK: true
-          PACKAGES_FEED: https://github.com/Openwrt-Passwall/openwrt-passwall-packages.git
-          PACKAGES_BRANCH: main
-          PACKAGES_PATH: package/ passwall
-
+          EXTRA_FEEDS: src-git|passwall_dep|https://github.com/Openwrt-Passwall/openwrt-passwall-packages.git^main
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v6
         with:
           retention-days: 7
           name: ${{ matrix.arch }}-${{ matrix.sdk }}
-          path: bin/packages/${{ matrix.arch }}/passwall_packages/*.ipk
+          path: bin/packages/${{ matrix.arch }}/*passwall*/*.ipk
