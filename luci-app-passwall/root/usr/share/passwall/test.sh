@@ -84,10 +84,14 @@ node_probe() (
 		# 预热代理链路，减轻首次请求的冷启动影响，提高部分节点的测试成功率和延迟稳定性
 		if [ "${_type}" == "socks" ] && [ -n "${_username}" ] && [ -n "${_password}" ]; then
 			curl --connect-timeout 3 --max-time 5 -o /dev/null -I -sk -A 'Mozilla/5.0' --proxy-user "${_username}:${_password}" -x "$curlx" "$probe_url" >/dev/null 2>&1
-			result=$(curl --connect-timeout 3 -o /dev/null -sk -A 'Mozilla/5.0' --proxy-user "${_username}:${_password}" -x "$curlx" "$@" "${probe_url}") || result=0
+			if ! result=$(curl --connect-timeout 3 -o /dev/null -sk -A 'Mozilla/5.0' --proxy-user "${_username}:${_password}" -x "$curlx" "$@" "${probe_url}"); then
+				[ "${KEEP_PARTIAL}" = "1" ] || result=0
+			fi
 		else
 			curl --connect-timeout 3 --max-time 5 -o /dev/null -I -sk -A 'Mozilla/5.0' -x "$curlx" "$probe_url" >/dev/null 2>&1
-			result=$(curl --connect-timeout 3 -o /dev/null -sk -A 'Mozilla/5.0' -x "$curlx" "$@" "${probe_url}") || result=0
+			if ! result=$(curl --connect-timeout 3 -o /dev/null -sk -A 'Mozilla/5.0' -x "$curlx" "$@" "${probe_url}"); then
+				[ "${KEEP_PARTIAL}" = "1" ] || result=0
+			fi
 		fi
 		# 结束 SS 插件进程
 		if [ "$_type" != "socks" ]; then
@@ -110,10 +114,14 @@ url_test_node() {
 speed_test_node() {
 	local node_id=$1
 	# Cloudflare 测速文件 99MB（其 __down 端点 bytes 上限为 <100000000，超限返回 403）。
-	# 千兆下约 0.8s 完成；--max-time 20 时最慢可测约 40Mbps，更慢节点 curl 超时（非 0 退出码）
-	# 会被 node_probe 的 `|| result=0` 覆盖为 0，前端显示 Timeout 而不是部分速度。
+	# 千兆下约 0.8s 完成。KEEP_PARTIAL=1：curl 因 --max-time 超时（退出码 28）时仍会输出
+	# -w 统计行（含已下载的部分 size_download），node_probe 保留该部分结果，
+	# 慢于 99MB/20s（约 40Mbps）的节点显示 20 秒内实测的部分速度而非 Timeout；
+	# 连接完全失败时 curl 输出 000:0:...，前端仍显示 Timeout。
 	# 速度由 size_download / (time_total - time_starttransfer) 计算。
+	export KEEP_PARTIAL=1
 	node_probe "$node_id" "https://speed.cloudflare.com/__down?bytes=99000000" --max-time 20 -w "%{http_code}:%{size_download}:%{time_starttransfer}:%{time_total}"
+	unset KEEP_PARTIAL
 }
 
 arg1=$1

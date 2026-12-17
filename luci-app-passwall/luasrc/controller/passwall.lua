@@ -512,11 +512,11 @@ function speedtest_node()
 	local e = {}
 	e.index = index
 	local result = luci.sys.exec("/usr/share/passwall/test.sh speed_test_node " .. util.shellquote(id or ""))
-	local code, size, pretransfer, total = result:match("^%s*(%d+):(%d+):([%d%.]+):([%d%.]+)%s*$")
-	code, size, pretransfer, total = tonumber(code), tonumber(size), tonumber(pretransfer), tonumber(total)
+	local code, size, starttransfer, total = result:match("^%s*(%d+):(%d+):([%d%.]+):([%d%.]+)%s*$")
+	code, size, starttransfer, total = tonumber(code), tonumber(size), tonumber(starttransfer), tonumber(total)
 	if code and code > 0 then e.http_code = code end
-	if code and code >= 200 and code < 400 and size and size > 0 and pretransfer and pretransfer >= 0 and total and total > pretransfer then
-		e.download_speed = string.format("%.0f", size / (total - pretransfer))
+	if code and code >= 200 and code < 400 and size and size > 0 and starttransfer and starttransfer >= 0 and total and total > starttransfer then
+		e.download_speed = string.format("%.0f", size / (total - starttransfer))
 		e.size_download = size
 	end
 	http_write_json(e)
