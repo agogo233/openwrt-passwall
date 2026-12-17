@@ -1162,27 +1162,49 @@ local function auto_get_arch()
 	return trim(arch)
 end
 
-function parseURL(url_str)
+function parseURL(url_str, opaque)
+	if type(url_str) ~= "string" then return nil end
 	local res = {}
 
 	-- 1. Get Scheme (http://)
 	local rest = url_str
-	local scheme, s_rest = url_str:match("^([%w%.%-%+]+)://(.+)$")
+	local scheme, s_rest = url_str:match("^([%w%.%-%+]+)://(.*)$")
 	if scheme then
 		res.protocol = scheme
 		rest = s_rest
 	end
 
+	-- Split the fragment first so a '?' inside it stays part of the fragment.
+	-- Keep both fields raw and omit the leading '#' and '?'.
+	local hash_pos = rest:find("#", 1, true)
+	if hash_pos then
+		res.hash = rest:sub(hash_pos + 1)
+		rest = rest:sub(1, hash_pos - 1)
+	end
+	local search_pos = rest:find("?", 1, true)
+	if search_pos then
+		res.search = rest:sub(search_pos + 1)
+		rest = rest:sub(1, search_pos - 1)
+	end
+
+	-- Some share links encode the payload as a whole, including any slashes.
+	if opaque then
+		res.payload = rest
+		return res
+	end
+
 	-- 2. Get Authority (user:pass@host:port) and Path
 	local authority, path = rest:match("^([^/]+)(.*)$")
-	if path and path ~= "" then
-		res.pathname = path:match("^([^?#]*)")
+	if not authority then return nil end
+	if path ~= "" then
+		res.pathname = path
 	end
 
 	-- 3. Process Auth info (user:pass@)
 	-- Use [^@]+ to match the content before the leftmost @.
 	local user_info, host_port = authority:match("^([^@]+)@(.+)$")
 	if user_info then
+		res.userinfo = user_info
 		local u, p = user_info:match("^([^:]+):?(.*)$")
 		res.username = u or ""
 		res.password = p or ""
@@ -1259,6 +1281,7 @@ local function get_api_json(url)
 	local gh_proxy = uci_get_c("@global_app[0]", "gh_proxy_url") or ""
 	local return_code, content
 	if gh_proxy ~= "" then
+		if gh_proxy:sub(-1) ~= "/" then gh_proxy = gh_proxy .. "/" end
 		url = gh_proxy .. url
 		return_code, content = curl_direct(url, nil, curl_args)
 	else
@@ -1407,6 +1430,7 @@ function to_download(app_name, url, size, task_id, keep_files)
 	local gh_proxy = uci_get_c("@global_app[0]", "gh_proxy_url") or ""
 	local return_code, result
 	if gh_proxy ~= "" then
+		if gh_proxy:sub(-1) ~= "/" then gh_proxy = gh_proxy .. "/" end
 		url = gh_proxy .. url
 		return_code, result = curl_direct(url, tmp_file, _curl_args)
 	else
