@@ -1,0 +1,61 @@
+# 仅构建 luci-app-passwall 本体的轻量 CI:产物只含该 ipk,用于已装好 passwall
+# 依赖的存量路由器更新 app;完整离线安装集(含 go 内核与全部依赖)用
+# cloud-build.yml。
+name: Cloud Build Lite
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: cloud-build-lite-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  actions: write
+
+jobs:
+  build:
+    name: Build ${{ matrix.arch }}-${{ matrix.sdk }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        arch:
+          - x86_64
+        sdk:
+          - openwrt-24.10
+
+    steps:
+      - name: Delete old workflow runs
+        uses: Mattraks/delete-workflow-runs@v2
+        with:
+          token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          retain_days: 7
+          keep_minimum_runs: 3
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Build
+        uses: openwrt/gh-action-sdk@main
+        env:
+          ARCH: ${{ matrix.arch }}-${{ matrix.sdk }}
+          FEEDNAME: passwall_packages
+          PACKAGES: luci-app-passwall
+          NO_REFRESH_CHECK: true
+          # 必须保留:chinadns-ng/dns2socks/microsocks/tcping 不在官方 24.10
+          # packages feed,缺了它依赖解析会失败
+          EXTRA_FEEDS: src-git|passwall_dep|https://github.com/Openwrt-Passwall/openwrt-passwall-packages.git^main
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v6
+        with:
+          retention-days: 7
+          name: ${{ matrix.arch }}-${{ matrix.sdk }}
+          path: bin/packages/${{ matrix.arch }}/passwall_packages/*.ipk
