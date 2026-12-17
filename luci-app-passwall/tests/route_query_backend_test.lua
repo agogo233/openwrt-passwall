@@ -9,14 +9,15 @@ local function make_env(options)
   options = options or {}
   return {
     sys = {
+      -- 注意:find 必须用 plain 模式,否则 "command -v" 中的 "-" 会被当作 Lua 模式魔法字符
       exec = function(c)
-        if c:find("command -v fw4") then return options.fw4 or "" end
-        if c:find("dnsmasq -v") then
-          if c:find("nftset") then return options.dns_nftset or "0" end
-          if c:find("ipset") then return options.dns_ipset or "0" end
+        if c:find("command -v fw4", 1, true) then return options.fw4 or "" end
+        if c:find("dnsmasq -v", 1, true) then
+          if c:find("nftset", 1, true) then return options.dns_nftset or "0" end
+          if c:find("ipset", 1, true) then return options.dns_ipset or "0" end
         end
-        if c:find("command -v iptables") then return options.iptables or "" end
-        if c:find("command -v ipset") then return options.ipset_bin or "" end
+        if c:find("command -v iptables", 1, true) then return options.iptables or "" end
+        if c:find("command -v ipset", 1, true) then return options.ipset_bin or "" end
         return ""
       end
     }

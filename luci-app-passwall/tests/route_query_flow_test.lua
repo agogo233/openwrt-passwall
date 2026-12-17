@@ -78,10 +78,49 @@ local env8 = make_env({}, "", nil, nil)
 local r8 = M.query({ target = "1.2.3.4", port = "", proto = "tcp" }, env8)
 chk("client not available", r8.client.available, false)
 
--- ACL with src -> acl block present
-local r9 = M.query({ target = "1.2.3.4", port = "", proto = "tcp", src = "192.168.1.5" }, env1)
-chk("acl present", r9.acl ~= nil, true)
-chk("acl matched", r9.acl.matched, true)
+-- find_acl: 按顺序匹配 sources(大小写不敏感),未命中返回 nil
+local acl_sections = {
+	{ sid = "a1", remarks = "TV", node = "node1", sources = { "192.168.1.5", "AA:BB:CC:DD:EE:FF" } },
+	{ sid = "a2", remarks = "Phone", node = "node2", sources = { "10.0.0.8" } },
+}
+chk("acl hit first", M.find_acl("192.168.1.5", acl_sections).sid, "a1")
+chk("acl hit mac case-insensitive", M.find_acl("aa:bb:cc:dd:ee:ff", acl_sections).sid, "a1")
+chk("acl hit second", M.find_acl("10.0.0.8", acl_sections).sid, "a2")
+chk("acl miss", M.find_acl("172.16.0.1", acl_sections), nil)
+chk("acl empty src", M.find_acl("", acl_sections), nil)
+chk("acl src trimmed", M.find_acl("  192.168.1.5  ", acl_sections).sid, "a1")
+
+-- find_acl: CIDR / IP 段(iprange)形式匹配,ipset: 形式不参与静态匹配
+local acl_sections_cidr = {
+	{ sid = "c1", remarks = "Subnet", node = "node1", sources = { "192.168.2.0/24", "10.1.0.0/16" } },
+	{ sid = "c2", remarks = "Range", node = "node2", sources = { "172.16.0.1-172.16.0.9" } },
+}
+chk("acl cidr hit", M.find_acl("192.168.2.55", acl_sections_cidr).sid, "c1")
+chk("acl cidr hit2", M.find_acl("10.1.255.1", acl_sections_cidr).sid, "c1")
+chk("acl cidr miss", M.find_acl("192.168.3.1", acl_sections_cidr), nil)
+chk("acl range hit", M.find_acl("172.16.0.5", acl_sections_cidr).sid, "c2")
+chk("acl range miss", M.find_acl("172.16.0.99", acl_sections_cidr), nil)
+chk("acl ipset skipped", M.find_acl("1.2.3.4", { { sid = "c3", sources = { "ipset:myset" } } }), nil)
+
+-- acl_overrides: 路由列表仅取 ACL 自身值;端口取 ACL 值;mode=0 等价全端口不转发
+local ov1 = M.acl_overrides({ use_direct_list = "0", chn_list = "proxy", tcp_no_redir_ports = "disable" })
+chk("acl route value", ov1.route.use_direct_list, "0")
+chk("acl route value2", ov1.route.chn_list, "proxy")
+chk("acl route missing", ov1.route.use_gfw_list, nil)
+chk("acl port value", ov1.ports.tcp_no_redir_ports, "disable")
+chk("acl port default skipped", ov1.ports.tcp_redir_ports, nil)
+chk("acl route ignores port key", ov1.route.tcp_no_redir_ports, nil)
+local ov2 = M.acl_overrides({ mode = "0", tcp_proxy_mode = "proxy" })
+chk("acl mode0 no redir tcp", ov2.ports.tcp_no_redir_ports, "1:65535")
+chk("acl mode0 no redir udp", ov2.ports.udp_no_redir_ports, "1:65535")
+chk("acl mode0 keeps route", ov2.route.tcp_proxy_mode, "proxy")
+
+-- ACL 合并后经 build_config:路由列表缺省回落默认值而非全局值,端口覆盖生效
+local acl_cfg = M.build_config(M.acl_overrides({}).route, { tcp_no_redir_ports = "80,443" })
+for k, v in pairs(M.acl_overrides({ tcp_no_redir_ports = "disable" }).ports) do acl_cfg[k] = v end
+chk("acl cfg chn default fallback", acl_cfg.chn_list, "direct")
+chk("acl cfg port override", acl_cfg.tcp_no_redir_ports, "disable")
+chk("acl cfg global port ignored", acl_cfg.udp_no_redir_ports, "disable")
 
 local preset_cfg = M.build_config({ proxy_mode_preset = "gfw", use_direct_list = "0" }, {})
 chk("persisted list preserved", preset_cfg.use_direct_list, "0")

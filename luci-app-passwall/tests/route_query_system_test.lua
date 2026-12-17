@@ -100,7 +100,9 @@ check("port_in default empty", M.port_in("", "9999"))
 print("[system] set_decision")
 check("gfw", M.set_decision("psw_gfw", baseline).decision == "proxy")
 check("block", M.set_decision("psw_block", baseline).decision == "block")
-check("chn static", M.set_decision("psw_chn_static", baseline).decision == "direct")
+-- chn_list 关闭时 chn 集合不会被填充,set_decision 按设计返回 nil
+check("chn static disabled", M.set_decision("psw_chn_static", baseline) == nil)
+check("chn static direct", M.set_decision("psw_chn_static", merge(baseline, { chn_list = "direct" })).decision == "direct")
 
 print("[system] parse_mapping")
 local raw = "nftset=/.google.com/4#inet#passwall#psw_gfw\n" ..

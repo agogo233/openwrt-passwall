@@ -2121,8 +2121,8 @@ msgstr "走向查询"
 msgid "Enter a domain or IP to check its routing direction in the system (transparent proxy) and the proxy client (routing)."
 msgstr "输入域名或 IP，查询它在系统级(透明代理)与代理客户端(分流)中的走向判定。"
 
-msgid "Note: results follow the default rules and do not include per-device (ACL) rules. To preview the ACL scenario, fill in the device LAN IP under Source device IP."
-msgstr "说明：结果按默认规则判定，未计入针对单台设备的独立规则。如需预览 ACL 场景，请在来源设备 IP 填写该设备的局域网 IP。"
+msgid "Results follow the default rules. To preview per-device (ACL) rules, fill in the device LAN IP under Source device IP; the verdict is then computed with the matched ACL's own settings."
+msgstr "结果按默认规则判定。如需预览针对单台设备的 ACL 规则，请在来源设备 IP 填写该设备的局域网 IP，将按命中 ACL 自身的设置计算判定。"
 
 msgid "Domain or IP, e.g. www.google.com or 8.8.8.8"
 msgstr "域名或 IP，例如 www.google.com 或 8.8.8.8"
@@ -2259,5 +2259,14 @@ msgstr "未命中规则，使用兜底出口"
 msgid "Proxy client rule match is uncertain"
 msgstr "代理客户端规则匹配不确定"
 
-msgid "Previewed with global config (device ACL rules not applied)"
-msgstr "按全局配置预览（未应用设备 ACL 规则）"
+msgid "No ACL matched; global config applies"
+msgstr "未匹配到设备 ACL，按全局配置判定"
+
+msgid "Device is in the no-proxy ACL mode"
+msgstr "设备 ACL 为不代理模式"
+
+msgid "Socks node has no client-side routing rules"
+msgstr "Socks 节点，无客户端路由规则"
+
+msgid "Single node; all traffic goes through this node"
+msgstr "单节点，全部流量经该节点转发"

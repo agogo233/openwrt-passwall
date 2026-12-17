@@ -1219,6 +1219,112 @@ function route_query_action()
 		appname = appname,
 	}
 	local data = engine.query(opts, env)
+
+	-- ACL 场景预览:按源 IP 匹配设备 ACL,重算 system/client 判定
+	if opts.src ~= "" then
+		local acl_sections = {}
+		api.uci_foreach_c("acl_rule", function(sec)
+			if sec.enabled == "1" then
+				local srcs = sec.sources
+				if type(srcs) == "string" then srcs = { srcs } end
+				acl_sections[#acl_sections + 1] = {
+					sid = sec[".name"],
+					remarks = sec.remarks or "",
+					use_global_config = sec.use_global_config,
+					mode = sec.mode,
+					node = sec.node,
+					sources = type(srcs) == "table" and srcs or {},
+					sec = sec
+				}
+			end
+		end)
+		local acl = engine.find_acl(opts.src, acl_sections)
+		if acl then
+			local acl_sec = acl.sec
+			local uses_default_node = (acl.use_global_config == "1")
+				or acl.node == nil or acl.node == "" or acl.node == default_node
+			-- 路由列表/模式按 app.sh 语义合并:ACL 值 → 默认值;FakeDNS 仅走全局节点时继承
+			local ov = engine.acl_overrides(acl_sec)
+			local acl_global = {}
+			for k, v in pairs(ov.route) do acl_global[k] = v end
+			if uses_default_node and global_cfg.remote_fakedns == "1" then
+				acl_global.remote_fakedns = "1"
+			end
+			local acl_cfg = engine.build_config(acl_global, forwarding_cfg)
+			for k, v in pairs(ov.ports) do acl_cfg[k] = v end
+			local acl_node_id = uses_default_node and "default" or acl.node
+			local acl_node_type = acl_node_id ~= "default"
+				and (uci_get(acl_node_id, "type") or ""):lower() or ""
+			local acl_node_proto = acl_node_id ~= "default"
+				and (uci_get(acl_node_id, "protocol") or "") or ""
+			acl_cfg.use_shunt_node = "0"
+			if acl_node_id == "default" then
+				if default_node ~= "" and uci_get(default_node, "protocol") == "_shunt" then
+					acl_cfg.use_shunt_node = "1"
+				end
+			elseif acl_node_proto == "_shunt" then
+				acl_cfg.use_shunt_node = "1"
+			end
+
+			local acl_env = {}
+			for k, v in pairs(env) do acl_env[k] = v end
+			acl_env.cfg = acl_cfg
+			acl_env.backend = data.system and data.system.backend or nil
+			acl_env.dns_mapping_raw = api.fs.readfile(api.CACHE_PATH .. "/dnsmasq_" .. acl.sid .. "/ipset.conf") or ""
+			-- ACL 自选分流节点:读取该节点运行时配置(redir 端口可从缓存获取)
+			if acl_node_id ~= "default" and acl_node_proto == "_shunt"
+				and (acl_node_type == "xray" or acl_node_type == "sing-box") then
+				local redir_port = api.get_cache_var(string.format("acl_node_%s_redir_port", acl_node_id))
+				if redir_port then
+					acl_env.global_path = string.format("%s/acl/%s_%s.json", api.TMP_PATH, acl_node_id, redir_port)
+				end
+			end
+			local acl_result = engine.query(opts, acl_env)
+			local client = acl_result.client
+			if acl_sec.mode == "0" then
+				-- ACL 设为"不代理",设备流量不经节点,客户端路由无意义
+				client = {
+					available = false,
+					note = i18n.translate(engine.note_msgid("acl_no_proxy_mode"))
+				}
+			elseif acl_node_id ~= "default" then
+				if acl_node_proto ~= "_shunt" then
+					if acl_node_proto == "socks" or acl_node_type == "socks" then
+						client = {
+							available = false,
+							note = i18n.translate(engine.note_msgid("acl_socks_node"))
+						}
+					else
+						-- 单节点无客户端路由规则,全部流量经该节点转发
+						client = {
+							available = true,
+							core = acl_node_type,
+							outbound = "proxy",
+							note = i18n.translate(engine.note_msgid("acl_single_node"))
+						}
+					end
+				elseif not acl_env.global_path then
+					client = {
+						available = false,
+						note = i18n.translate(engine.note_msgid("client_cfg_notfound"))
+					}
+				end
+			end
+			data.acl = {
+				matched = true,
+				name = acl.remarks ~= "" and acl.remarks or acl.sid,
+				use_global_config = acl.use_global_config == "1" or nil,
+				system = acl_result.system,
+				client = client
+			}
+		else
+			data.acl = {
+				matched = false,
+				note = i18n.translate(engine.note_msgid("acl_no_match"))
+			}
+		end
+	end
+
 	local function resp(d)
 		http.prepare_content("application/json")
 		http.write(jsonStringify(d or {}))

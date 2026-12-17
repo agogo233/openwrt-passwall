@@ -413,9 +413,80 @@ function M.note_msgid(k)
     client_predicted = "Estimated from configured route (reference only)",
     client_fallback = "No rule matched, uses fallback exit",
     client_uncertain = "Proxy client rule match is uncertain",
-    acl_global = "Previewed with global config (device ACL rules not applied)",
+    acl_no_match = "No ACL matched; global config applies",
+    acl_no_proxy_mode = "Device is in the no-proxy ACL mode",
+    acl_socks_node = "Socks node has no client-side routing rules",
+    acl_single_node = "Single node; all traffic goes through this node",
   }
   return map[k] or k
+end
+
+-- ACL 分区可覆盖的选项按 app.sh/nftables.sh 的合并语义分两类:
+-- 路由列表/模式:ACL 自身值 → 硬编码默认值(build_config 缺省),不回退全局值
+-- 端口:ACL 自身值 → 全局 forwarding 值 → 默认值
+M.ACL_ROUTE_KEYS = {
+	"use_direct_list", "use_proxy_list", "use_block_list", "use_gfw_list",
+	"chn_list", "tcp_proxy_mode", "udp_proxy_mode"
+}
+M.ACL_PORT_KEYS = {
+	"tcp_no_redir_ports", "udp_no_redir_ports", "tcp_redir_ports",
+	"udp_redir_ports", "tcp_proxy_drop_ports", "udp_proxy_drop_ports"
+}
+
+-- 源地址匹配:sources 支持精确 IP/MAC、IPv4 CIDR 与 IP 段(iprange)形式;
+-- ipset:xxx 形式依赖运行时集合内容,无法静态解析,不参与匹配
+local function source_match(src, item)
+	item = tostring(item)
+	if item == "" then return false end
+	if string.lower(item) == string.lower(src) then return true end
+	if M.is_ipv4(src) then
+		if item:find("/", 1, true) then
+			return M.ip_in_cidr(src, item)
+		end
+		local lo, hi = item:match("^(%d+%.%d+%.%d+%.%d+)%s*-%s*(%d+%.%d+%.%d+%.%d+)$")
+		if lo and hi then
+			local v = ipv4_number(src)
+			local a, b = ipv4_number(lo), ipv4_number(hi)
+			return v ~= nil and a ~= nil and b ~= nil and v >= a and v <= b
+		end
+	end
+	return false
+end
+
+function M.find_acl(src, acl_sections)
+	if src == nil or type(acl_sections) ~= "table" then return nil end
+	src = tostring(src)
+	src = string.gsub(src, "^%s+", "")
+	src = string.gsub(src, "%s+$", "")
+	if src == "" then return nil end
+	for _, acl in ipairs(acl_sections) do
+		if type(acl.sources) == "table" then
+			for _, item in ipairs(acl.sources) do
+				if source_match(src, item) then
+					return acl
+				end
+			end
+		end
+	end
+	return nil
+end
+
+function M.acl_overrides(acl_sec)
+	local ov = { route = {}, ports = {} }
+	if type(acl_sec) ~= "table" then return ov end
+	if acl_sec.mode == "0" then
+		ov.ports.tcp_no_redir_ports = "1:65535"
+		ov.ports.udp_no_redir_ports = "1:65535"
+	end
+	for _, k in ipairs(M.ACL_ROUTE_KEYS) do
+		local v = acl_sec[k]
+		if v ~= nil and v ~= "" then ov.route[k] = v end
+	end
+	for _, k in ipairs(M.ACL_PORT_KEYS) do
+		local v = acl_sec[k]
+		if v ~= nil and v ~= "" and v ~= "default" then ov.ports[k] = v end
+	end
+	return ov
 end
 
 function M.detect_backend(env)
@@ -649,9 +720,6 @@ function M.query(opts, env)
   port = string.gsub(port, "^%s+", "")
   port = string.gsub(port, "%s+$", "")
   local proto = opts.proto or "tcp"
-  local src = opts.src or ""
-  src = string.gsub(src, "^%s+", "")
-  src = string.gsub(src, "%s+$", "")
 
   local cfg = env.cfg or {}
   local family = M.family(target)
@@ -716,13 +784,6 @@ function M.query(opts, env)
 
   resp.system = sys
   resp.client = M.client_decide(env, target, opts)
-  if src ~= "" then
-    resp.acl = {
-      matched = true, name = "global", use_global_config = true,
-      system = sys, client = resp.client,
-      note = tr(M.note_msgid("acl_global")),
-    }
-  end
   return resp
 end
 
