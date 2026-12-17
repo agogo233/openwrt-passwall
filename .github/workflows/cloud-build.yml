@@ -53,4 +53,7 @@ jobs:
         with:
           retention-days: 7
           name: ${{ matrix.arch }}-${{ matrix.sdk }}
-          path: bin/packages/${{ matrix.arch }}/*passwall*/*.ipk
+          # 收集所有 feed 目录的 ipk:passwall_packages(luci)+ passwall_dep(chinadns-ng 等
+          # 非 go 依赖)+ packages(xray-core/sing-box/v2ray-geodata 官方版本;passwall
+          # 源的新版内核需 go 1.26+,24.10 SDK 仅 1.23 无法编译)+ base/luci(其余依赖)
+          path: bin/packages/${{ matrix.arch }}/*/*.ipk
