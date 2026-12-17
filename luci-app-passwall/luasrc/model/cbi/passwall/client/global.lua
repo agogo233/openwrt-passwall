@@ -533,30 +533,7 @@ end
 -- [[ 代理模式 ]]
 s:tab("Proxy", translate("Mode"))
 
-local proxy_mode_values = {
-	gfw = {
-		chn_list = "0",
-		tcp_proxy_mode = "disable",
-		udp_proxy_mode = "disable"
-	},
-	chn_whitelist = {
-		chn_list = "direct",
-		tcp_proxy_mode = "proxy",
-		udp_proxy_mode = "proxy"
-	},
-	return_chn = {
-		use_gfw_list = "0",
-		chn_list = "proxy",
-		tcp_proxy_mode = "disable",
-		udp_proxy_mode = "disable"
-	},
-	global = {
-		use_gfw_list = "0",
-		chn_list = "0",
-		tcp_proxy_mode = "proxy",
-		udp_proxy_mode = "proxy"
-	}
-}
+local proxy_mode_values = api.PROXY_MODE_PRESETS
 
 local proxy_mode_controls = {}
 

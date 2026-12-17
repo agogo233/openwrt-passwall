@@ -139,6 +139,7 @@ local api = map.api
 		var decision = "proxy";
 		var outbound = client.outbound;
 		if (outbound === "direct" || outbound === "direct_outbound") decision = "direct";
+		else if (outbound === "unknown") decision = "unknown";
 		else if (outbound === "block" || outbound === "blackhole" || outbound === null) decision = "block";
 		html += rqBadge(decision) + '<span class="rq-rule-file">(' + rqEsc(client.core) + ")</span>";
 		if (client.rule) html += '<div class="rq-detail"><%:Matched rule%>: ' + rqEsc(client.rule) + "</div>";

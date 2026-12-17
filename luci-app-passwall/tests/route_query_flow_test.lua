@@ -83,5 +83,66 @@ local r9 = M.query({ target = "1.2.3.4", port = "", proto = "tcp", src = "192.16
 chk("acl present", r9.acl ~= nil, true)
 chk("acl matched", r9.acl.matched, true)
 
+local preset_cfg = M.build_config({ proxy_mode_preset = "gfw", use_direct_list = "0" }, {})
+chk("persisted list preserved", preset_cfg.use_direct_list, "0")
+chk("persisted mode defaults", preset_cfg.tcp_proxy_mode, "proxy")
+local custom_cfg = M.build_config({ proxy_mode_preset = "custom", use_direct_list = "0" }, {})
+chk("custom keeps list", custom_cfg.use_direct_list, "0")
+local missing_cfg = M.build_config({}, {})
+chk("missing list defaults on", missing_cfg.use_proxy_list, "1")
+
+local quic_rule = {
+  type = "logical",
+  mode = "and",
+  rules = {
+    {
+      type = "logical",
+      mode = "or",
+      rules = {
+        { network = { "udp" }, port = { 443 } },
+        { protocol = { "quic" } },
+      },
+    },
+    { domain_regex = { ".+" }, invert = true },
+  },
+  action = "reject",
+}
+local json_quic = { route = { rules = { quic_rule }, default_outbound = "proxy", final = "proxy" } }
+local env10 = make_env({}, "", nil, json_quic)
+local r10 = M.query({ target = "1.2.3.4", port = "443", proto = "udp" }, env10)
+chk("quic reject", r10.client.outbound, "block")
+local r11 = M.query({ target = "example.com", port = "443", proto = "udp" }, env10)
+chk("domain quic fallback", r11.client.final, true)
+
+local json_quic_ip = {
+  route = {
+    rules = {
+      { ip_cidr = { "1.2.3.0/24" }, outbound = "direct" },
+      quic_rule,
+    },
+    default_outbound = "proxy",
+    final = "proxy",
+  },
+}
+local env11 = make_env({}, "", nil, json_quic_ip)
+local r12 = M.query({ target = "1.2.3.4", port = "443", proto = "udp" }, env11)
+chk("ip_cidr before quic", r12.client.outbound, "direct")
+
+local json_quic_unknown = {
+  route = {
+    rules = {
+      { domain_suffix = { "example.com" }, outbound = "direct" },
+      quic_rule,
+    },
+    default_outbound = "proxy",
+    final = "proxy",
+  },
+}
+local env12 = make_env({}, "", nil, json_quic_unknown)
+local r13 = M.query({ target = "1.2.3.4", port = "443", proto = "udp" }, env12)
+chk("quic uncertain", r13.client.outbound, "unknown")
+chk("quic uncertain flag", r13.client.uncertain, true)
+
 print(string.format("flow-test: %d passed, %d failed", pass, fail))
+if fail > 0 then os.exit(1) end
 return { pass = pass, fail = fail }

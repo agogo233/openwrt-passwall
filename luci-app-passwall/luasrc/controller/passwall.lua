@@ -1193,29 +1193,16 @@ function route_query_action()
 		proto = http.formvalue("proto") or "tcp",
 		src = http.formvalue("src") or "",
 	}
-	local cfg = {}
-	cfg.use_block_list = uci_get("@global[0]", "use_block_list")
-	cfg.use_direct_list = uci_get("@global[0]", "use_direct_list")
-	cfg.use_proxy_list = uci_get("@global[0]", "use_proxy_list")
-	cfg.use_gfw_list = uci_get("@global[0]", "use_gfw_list")
-	cfg.chn_list = uci_get("@global[0]", "chn_list")
-	cfg.proxy_mode = uci_get("@global[0]", "tcp_proxy_mode")
-	cfg.use_fakedns = uci_get("@global[0]", "remote_fakedns")
-	cfg.tcp_redir_ports = uci_get("@global_forwarding[0]", "tcp_redir_ports")
-	cfg.udp_redir_ports = uci_get("@global_forwarding[0]", "udp_redir_ports")
-	cfg.tcp_no_redir_ports = uci_get("@global_forwarding[0]", "tcp_no_redir_ports")
-	cfg.udp_no_redir_ports = uci_get("@global_forwarding[0]", "udp_no_redir_ports")
+	local global_cfg = uci_get("@global[0]") or {}
+	local forwarding_cfg = uci_get("@global_forwarding[0]") or {}
+	local cfg = engine.build_config(global_cfg, forwarding_cfg)
 	cfg.use_shunt_node = "0"
-	local default_node = uci_get("@global[0]", "node") or ""
+	local default_node = global_cfg.node or ""
 	if default_node ~= "" and uci_get(default_node, "protocol") == "_shunt" then
 		cfg.use_shunt_node = "1"
 	end
 
-	local mapping_raw = ""
-	local ok, files = pcall(api.fs.glob, api.CACHE_PATH .. "/*/ipset.conf")
-	if ok and files and #files > 0 then
-		mapping_raw = api.fs.readfile(files[1]) or ""
-	end
+	local mapping_raw = api.fs.readfile(api.CACHE_PATH .. "/dnsmasq_default/ipset.conf") or ""
 
 	local env = {
 		api = api,
@@ -1226,6 +1213,8 @@ function route_query_action()
 		jsonc_parse = api.jsonc and api.jsonc.parse,
 		resolve_domain = api.resolve_domain,
 		cfg = cfg,
+		use_tables = api.get_cache_var("USE_TABLES"),
+		prefer_nft = forwarding_cfg.prefer_nft or "1",
 		dns_mapping_raw = mapping_raw,
 		appname = appname,
 	}

@@ -20,6 +20,31 @@ OPENWRT_ARCH = nil
 DISTRIB_ARCH = nil
 OPENWRT_BOARD = nil
 
+PROXY_MODE_PRESETS = {
+	gfw = {
+		chn_list = "0",
+		tcp_proxy_mode = "disable",
+		udp_proxy_mode = "disable"
+	},
+	chn_whitelist = {
+		chn_list = "direct",
+		tcp_proxy_mode = "proxy",
+		udp_proxy_mode = "proxy"
+	},
+	return_chn = {
+		use_gfw_list = "0",
+		chn_list = "proxy",
+		tcp_proxy_mode = "disable",
+		udp_proxy_mode = "disable"
+	},
+	global = {
+		use_gfw_list = "0",
+		chn_list = "0",
+		tcp_proxy_mode = "proxy",
+		udp_proxy_mode = "proxy"
+	}
+}
+
 LOCK_PREFIX = "/var/lock/" .. c_config
 LOG_FILE = "/tmp/log/" .. c_config .. ".log"
 TMP_PATH = "/tmp/etc/" .. c_config

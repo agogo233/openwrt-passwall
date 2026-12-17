@@ -1,5 +1,46 @@
 local M = {}
 
+local function value_or(value, default)
+  if value == nil or value == "" then return default end
+  return value
+end
+
+local function forwarding_value(value, default)
+  if value == nil or value == "" or value == "default" then return default end
+  return value
+end
+
+local function enabled(value)
+  if value == nil or value == "" then return true end
+  return value == "1" or value == true
+end
+
+function M.build_config(global_cfg, forwarding_cfg)
+  global_cfg = global_cfg or {}
+  forwarding_cfg = forwarding_cfg or {}
+  local cfg = {
+    use_block_list = value_or(global_cfg.use_block_list, "1"),
+    use_direct_list = value_or(global_cfg.use_direct_list, "1"),
+    use_proxy_list = value_or(global_cfg.use_proxy_list, "1"),
+    use_gfw_list = value_or(global_cfg.use_gfw_list, "1"),
+    chn_list = value_or(global_cfg.chn_list, "direct"),
+    tcp_proxy_mode = value_or(global_cfg.tcp_proxy_mode, "proxy"),
+    udp_proxy_mode = value_or(global_cfg.udp_proxy_mode, "proxy"),
+    use_fakedns = value_or(global_cfg.remote_fakedns, "0"),
+    tcp_redir_ports = forwarding_value(forwarding_cfg.tcp_redir_ports, "80,443"),
+    udp_redir_ports = forwarding_value(forwarding_cfg.udp_redir_ports, "1:65535"),
+    tcp_no_redir_ports = forwarding_value(forwarding_cfg.tcp_no_redir_ports, "disable"),
+    udp_no_redir_ports = forwarding_value(forwarding_cfg.udp_no_redir_ports, "disable"),
+    tcp_proxy_drop_ports = forwarding_value(forwarding_cfg.tcp_proxy_drop_ports, "disable"),
+    udp_proxy_drop_ports = forwarding_value(forwarding_cfg.udp_proxy_drop_ports, "80,443"),
+    proxy_mode_preset = global_cfg.proxy_mode_preset,
+  }
+  if cfg.tcp_proxy_mode ~= "disable" then cfg.tcp_proxy_mode = "proxy" end
+  if cfg.udp_proxy_mode ~= "disable" then cfg.udp_proxy_mode = "proxy" end
+  cfg.proxy_mode = cfg.tcp_proxy_mode
+  return cfg
+end
+
 function M.is_ipv4(s)
   if type(s) ~= "string" then return false end
   if s:find(":") then return false end
@@ -26,6 +67,81 @@ function M.family(s)
   return ""
 end
 
+local function ipv4_number(s)
+  if not M.is_ipv4(s) then return nil end
+  local value = 0
+  for part in string.gmatch(s, "[^.]+") do
+    value = value * 256 + tonumber(part)
+  end
+  return value
+end
+
+local function ipv6_groups(s)
+  s = string.lower(tostring(s)):gsub("%%.*$", "")
+  local function parse(text)
+    local result = {}
+    for group in string.gmatch(text, "[^:]+") do
+      local value = tonumber(group, 16)
+      if not value then return nil end
+      result[#result + 1] = value
+    end
+    return result
+  end
+  local occurrences
+  _, occurrences = s:gsub("::", "")
+  if occurrences == 1 then
+    local left, right = s:match("^(.-)::(.*)$")
+    local left_groups = parse(left)
+    local right_groups = parse(right)
+    if not left_groups or not right_groups then return nil end
+    local zeros = 8 - #left_groups - #right_groups
+    if zeros < 1 then return nil end
+    local groups = {}
+    for _, value in ipairs(left_groups) do groups[#groups + 1] = value end
+    for _ = 1, zeros do groups[#groups + 1] = 0 end
+    for _, value in ipairs(right_groups) do groups[#groups + 1] = value end
+    return groups
+  end
+  if occurrences > 1 then return nil end
+  local groups = parse(s)
+  if not groups or #groups ~= 8 then return nil end
+  return groups
+end
+
+function M.ip_in_cidr(ip, cidr)
+  if type(ip) ~= "string" or type(cidr) ~= "string" then return false end
+  local addr, prefix = cidr:match("^(.-)/(%d+)$")
+  if not addr then
+    addr = cidr
+    prefix = nil
+  end
+  if ip:find(":") then
+    local ip_groups = ipv6_groups(ip)
+    local net_groups = ipv6_groups(addr)
+    if not ip_groups or not net_groups then return false end
+    local bits = tonumber(prefix or 128)
+    if bits < 0 or bits > 128 then return false end
+    for i = 1, 8 do
+      local remaining = bits - (i - 1) * 16
+      if remaining <= 0 then break end
+      if remaining >= 16 then
+        if ip_groups[i] ~= net_groups[i] then return false end
+      else
+        local divisor = 2 ^ (16 - remaining)
+        if math.floor(ip_groups[i] / divisor) ~= math.floor(net_groups[i] / divisor) then return false end
+      end
+    end
+    return true
+  end
+  local ip_value = ipv4_number(ip)
+  local net_value = ipv4_number(addr)
+  if not ip_value or not net_value then return false end
+  local bits = tonumber(prefix or 32)
+  if bits < 0 or bits > 32 then return false end
+  local divisor = 2 ^ (32 - bits)
+  return math.floor(ip_value / divisor) == math.floor(net_value / divisor)
+end
+
 function M.port_in(range, port)
   if not port then return true end
   local p = tonumber(port)
@@ -44,6 +160,10 @@ function M.port_in(range, port)
   return false
 end
 
+function M.shell_quote(value)
+  return "'" .. tostring(value):gsub("'", "'\\''") .. "'"
+end
+
 function M.make_hit(backend, env)
   local probe = env._probe
   if not probe then
@@ -53,20 +173,75 @@ function M.make_hit(backend, env)
     local is6 = M.family(target) == "ipv6"
     local vname = is6 and set_base .. "6" or set_base
     local sv = is6 and set_base .. "6_static" or set_base .. "_static"
+    local qname = M.shell_quote(vname)
+    local qstatic = M.shell_quote(sv)
+    local qtarget = M.shell_quote(target)
     if backend == "nft" then
-      if probe("nft get element inet passwall " .. vname .. " { " .. target .. " }") == 0 then return true end
-      if probe("nft get element inet passwall " .. sv .. " { " .. target .. " }") == 0 then return true end
+      if probe("nft get element inet passwall " .. qname .. " { " .. qtarget .. " }") == 0 then return true end
+      if probe("nft get element inet passwall " .. qstatic .. " { " .. qtarget .. " }") == 0 then return true end
     else
-      if probe("ipset -q test " .. vname .. " " .. target) == 0 then return true end
-      if probe("ipset -q test " .. sv .. " " .. target) == 0 then return true end
+      if probe("ipset -q test " .. qname .. " " .. qtarget) == 0 then return true end
+      if probe("ipset -q test " .. qstatic .. " " .. qtarget) == 0 then return true end
     end
     return false
   end
 end
 
+local function protocol_config(cfg, proto)
+  if proto == "udp" then
+    return {
+      redir = cfg.udp_redir_ports or "1:65535",
+      drop = cfg.udp_proxy_drop_ports or "disable",
+      mode = cfg.udp_proxy_mode or cfg.proxy_mode or "proxy",
+    }
+  end
+  return {
+    redir = cfg.tcp_redir_ports or "80,443",
+    drop = cfg.tcp_proxy_drop_ports or "disable",
+    mode = cfg.tcp_proxy_mode or cfg.proxy_mode or "proxy",
+  }
+end
+
+local function drop_hit(cfg, proto, port)
+  if not port or port == "" then return false end
+  local drop = protocol_config(cfg, proto).drop
+  return drop ~= "" and drop ~= "disable" and drop ~= "default" and M.port_in(drop, port)
+end
+
+local function redir_hit(cfg, proto, port)
+  if not port or port == "" then return true end
+  return M.port_in(protocol_config(cfg, proto).redir, port)
+end
+
+local function proxy_candidate(matched, note_key, cfg, proto, port)
+  if drop_hit(cfg, proto, port) then
+    return { decision = "block", matched = matched, note_key = "proxy_drop" }
+  end
+  if not redir_hit(cfg, proto, port) then return nil end
+  return { decision = "proxy", matched = matched, note_key = note_key }
+end
+
+local function direct_candidate(matched, note_key, cfg, proto, port)
+  if not redir_hit(cfg, proto, port) then return nil end
+  return { decision = "direct", matched = matched, note_key = note_key }
+end
+
+local function default_result(cfg, proto, port)
+  local mode = protocol_config(cfg, proto).mode
+  if mode == "disable" then
+    return { decision = "direct", matched = "default", note_key = "default_direct" }
+  end
+  if drop_hit(cfg, proto, port) then
+    return { decision = "block", matched = "default", note_key = "proxy_drop" }
+  end
+  if not port or port == "" or redir_hit(cfg, proto, port) then
+    return { decision = "proxy", matched = "default", note_key = "default_proxy" }
+  end
+  return { decision = "direct", matched = "default", note_key = "default_direct" }
+end
+
 function M.decide_ip(backend, hit, target, port, proto, cfg)
   cfg = cfg or {}
-  local is6 = M.family(target) == "ipv6"
   local hitf = function(base)
     return hit(base, target)
   end
@@ -76,77 +251,82 @@ function M.decide_ip(backend, hit, target, port, proto, cfg)
   if hitf("psw_vps") then
     return { decision = "direct", matched = "psw_vps", note_key = "vps" }
   end
-  local noredir = cfg.tcp_no_redir_ports
-  if proto == "udp" and cfg.udp_no_redir_ports ~= nil and cfg.udp_no_redir_ports ~= "" then
+  local noredir
+  if proto == "udp" then
     noredir = cfg.udp_no_redir_ports
+  else
+    noredir = cfg.tcp_no_redir_ports
   end
-  if noredir and noredir ~= "" and noredir ~= "default"
+  noredir = noredir or "disable"
+  if noredir ~= "disable" and noredir ~= "default"
        and port and port ~= "" and M.port_in(noredir, port) then
     return { decision = "direct", matched = "no_redir", note_key = "no_redir" }
   end
-  local use_fakedns = cfg.use_fakedns == "1" or cfg.use_fakedns == true
-  if use_fakedns and target:match("^198%.18%.") then
-    return { decision = "proxy", matched = "198.18.0.0/16", note_key = "fakedns" }
+  if enabled(cfg.use_block_list) and hitf("psw_block") then
+    return { decision = "block", matched = "psw_block", note_key = "block" }
   end
-  if cfg.use_block_list == "1" or cfg.use_block_list == true then
-    if hitf("psw_block") then
-      return { decision = "block", matched = "psw_block", note_key = "block" }
+  if enabled(cfg.use_direct_list) and hitf("psw_white") then
+    return { decision = "direct", matched = "psw_white", note_key = "white" }
+  end
+  local fake_cidr
+  if M.ip_in_cidr(target, "198.18.0.0/16") then
+    fake_cidr = "198.18.0.0/16"
+  elseif M.ip_in_cidr(target, "2001:2::/48") then
+    fake_cidr = "2001:2::/48"
+  end
+  if (cfg.use_fakedns == "1" or cfg.use_fakedns == true) and fake_cidr then
+    if drop_hit(cfg, proto, port) then
+      return { decision = "block", matched = fake_cidr, note_key = "proxy_drop" }
     end
+    return { decision = "proxy", matched = fake_cidr, note_key = "fakedns" }
   end
-  if cfg.use_direct_list == "1" or cfg.use_direct_list == true then
-    if hitf("psw_white") then
-      return { decision = "direct", matched = "psw_white", note_key = "white" }
-    end
+  if enabled(cfg.use_proxy_list) and hitf("psw_black") then
+    local result = proxy_candidate("psw_black", "black", cfg, proto, port)
+    if result then return result end
   end
-  if cfg.use_proxy_list == "1" or cfg.use_proxy_list == true then
-    if hitf("psw_black") then
-      return { decision = "proxy", matched = "psw_black", note_key = "black" }
-    end
+  if enabled(cfg.use_gfw_list) and hitf("psw_gfw") then
+    local result = proxy_candidate("psw_gfw", "gfw", cfg, proto, port)
+    if result then return result end
   end
-  if cfg.use_gfw_list == "1" or cfg.use_gfw_list == true then
-    if hitf("psw_gfw") then
-      return { decision = "proxy", matched = "psw_gfw", note_key = "gfw" }
-    end
-  end
-  local chn = cfg.chn_list
-  if chn and chn ~= "0" and hitf("psw_chn") then
+  local chn = cfg.chn_list or "direct"
+  if chn ~= "0" and hitf("psw_chn") then
+    local result
     if chn == "proxy" then
-      return { decision = "proxy", matched = "psw_chn", note_key = "chn_proxy" }
+      result = proxy_candidate("psw_chn", "chn_proxy", cfg, proto, port)
+    else
+      result = direct_candidate("psw_chn", "chn_direct", cfg, proto, port)
     end
-    return { decision = "direct", matched = "psw_chn", note_key = "chn_direct" }
+    if result then return result end
   end
   if (cfg.use_shunt_node == "1" or cfg.use_shunt_node == true) and hitf("psw_shunt") then
-    return { decision = "proxy", matched = "psw_shunt", note_key = "shunt" }
+    local result = proxy_candidate("psw_shunt", "shunt", cfg, proto, port)
+    if result then return result end
   end
-  local redir = cfg.tcp_redir_ports
-  if proto == "udp" and cfg.udp_redir_ports ~= nil and cfg.udp_redir_ports ~= "" then
-    redir = cfg.udp_redir_ports
-  end
-  local proxied = false
-  if cfg.proxy_mode and cfg.proxy_mode ~= "disable" then
-    if not port or port == "" then
-      proxied = true
-    else
-      proxied = M.port_in(redir, port)
-    end
-  end
-  if proxied then
-    return { decision = "proxy", matched = "default", note_key = "default_proxy" }
-  end
-  return { decision = "direct", matched = "default", note_key = "default_direct" }
+  return default_result(cfg, proto, port)
 end
 
 function M.set_decision(setname, cfg)
+  cfg = cfg or {}
   local base = string.gsub(setname, "_static$", "")
   base = string.gsub(base, "%d+$", "")
   base = string.gsub(base, "^psw_", "")
-  if base == "block" then return { decision = "block", note_key = "block" } end
-  if base == "white" then return { decision = "direct", note_key = "white" } end
-  if base == "black" then return { decision = "proxy", note_key = "black" } end
-  if base == "gfw" then return { decision = "proxy", note_key = "gfw" } end
-  if base == "shunt" then return { decision = "proxy", note_key = "shunt" } end
-  if base == "chn" then
-    if cfg and cfg.chn_list == "proxy" then
+  if base == "block" and enabled(cfg.use_block_list) then
+    return { decision = "block", note_key = "block" }
+  end
+  if base == "white" and enabled(cfg.use_direct_list) then
+    return { decision = "direct", note_key = "white" }
+  end
+  if base == "black" and enabled(cfg.use_proxy_list) then
+    return { decision = "proxy", note_key = "black" }
+  end
+  if base == "gfw" and enabled(cfg.use_gfw_list) then
+    return { decision = "proxy", note_key = "gfw" }
+  end
+  if base == "shunt" and (cfg.use_shunt_node == "1" or cfg.use_shunt_node == true) then
+    return { decision = "proxy", note_key = "shunt" }
+  end
+  if base == "chn" and (cfg.chn_list or "direct") ~= "0" then
+    if cfg.chn_list == "proxy" then
       return { decision = "proxy", note_key = "chn_proxy" }
     end
     return { decision = "direct", note_key = "chn_direct" }
@@ -176,14 +356,34 @@ function M.parse_mapping(raw)
   return list
 end
 
-function M.domain_decision(domain, mappings, cfg)
+function M.domain_decision(domain, mappings, cfg, port, proto)
+  cfg = cfg or {}
+  local noredir
+  if proto == "udp" then
+    noredir = cfg.udp_no_redir_ports
+  else
+    noredir = cfg.tcp_no_redir_ports
+  end
+  noredir = noredir or "disable"
+  if noredir ~= "disable" and noredir ~= "default"
+       and port and port ~= "" and M.port_in(noredir, port) then
+    return { decision = "direct", matched = "no_redir", note_key = "no_redir", source = "mapping" }
+  end
   for _, e in ipairs(mappings) do
     if domain == e.domain
         or string.sub(domain, -(string.len(e.domain) + 1)) == "." .. e.domain then
       for _, setname in ipairs(e.sets) do
         local d = M.set_decision(setname, cfg)
         if d then
-          return { decision = d.decision, matched = setname, note_key = d.note_key, source = "mapping" }
+          local result = d
+          if d.decision == "proxy" then
+            result = proxy_candidate(setname, d.note_key, cfg, proto, port)
+          elseif d.note_key == "chn_direct" then
+            result = direct_candidate(setname, d.note_key, cfg, proto, port)
+          end
+          if result then
+            return { decision = result.decision, matched = setname, note_key = result.note_key, source = "mapping" }
+          end
         end
       end
     end
@@ -204,6 +404,7 @@ function M.note_msgid(k)
     chn_proxy = "China list hit (proxy mode)",
     chn_direct = "China list hit (direct mode)",
     shunt = "Shunt node hit",
+    proxy_drop = "Proxy drop port hit",
     default_proxy = "Default port goes proxy",
     default_direct = "Not matched any list, goes direct",
     no_rule = "No domain rule matched, judged by resolved IP",
@@ -211,21 +412,39 @@ function M.note_msgid(k)
     client_cfg_notfound = "Proxy client running config (global.json) not found",
     client_predicted = "Estimated from configured route (reference only)",
     client_fallback = "No rule matched, uses fallback exit",
+    client_uncertain = "Proxy client rule match is uncertain",
     acl_global = "Previewed with global config (device ACL rules not applied)",
   }
   return map[k] or k
 end
 
 function M.detect_backend(env)
+  env = env or {}
+  local use_tables = env.use_tables and tostring(env.use_tables):gsub("%s+", "") or ""
+  if use_tables == "nftables" then return "nft" end
+  if use_tables == "iptables" then return "ipset" end
   local exec = function(s) return env.sys.exec(s) end
-  local fw4 = exec("command -v fw4 2>/dev/null"):gsub("%s+", "")
-  if fw4 ~= "" then return "nft" end
-  local dns_nft = exec("dnsmasq -v 2>/dev/null | grep -qw nftset && echo 1 || echo 0"):gsub("%s+", "") == "1"
-  local dns_ipset = exec("dnsmasq -v 2>/dev/null | grep -qw ipset && echo 1 || echo 0"):gsub("%s+", "") == "1"
-  local has_ipset = exec("command -v ipset 2>/dev/null"):gsub("%s+", "") ~= ""
-  if dns_nft then return "nft" end
-  if dns_ipset and has_ipset then return "ipset" end
-  return "ipset"
+  local function command(s)
+    local value = exec(s)
+    if not value then return "" end
+    return tostring(value):gsub("%s+", "")
+  end
+  local fw4 = command("command -v fw4 2>/dev/null")
+  local dns_nft = command("dnsmasq -v 2>/dev/null | grep -qw nftset && echo 1 || echo 0") == "1"
+  local dns_ipset = command("dnsmasq -v 2>/dev/null | grep -qw ipset && echo 1 || echo 0") == "1"
+  local has_ipt = command("command -v iptables-legacy 2>/dev/null || command -v iptables 2>/dev/null") ~= ""
+  local has_ipset = command("command -v ipset 2>/dev/null") ~= ""
+  local nft_ready = fw4 ~= "" and dns_nft
+  local ipset_ready = has_ipt and has_ipset and dns_ipset
+  local prefer_nft = env.prefer_nft or "1"
+  if prefer_nft == "0" then
+    if ipset_ready then return "ipset" end
+    if nft_ready then return "nft" end
+    return "ipset"
+  end
+  if nft_ready then return "nft" end
+  if ipset_ready then return "ipset" end
+  return "nft"
 end
 
 function M.read_global_json(env)
@@ -236,11 +455,64 @@ function M.read_global_json(env)
   return env.readfile(path)
 end
 
-function M.client_decide(env, target)
+local function list_has(list, value)
+  if type(list) ~= "table" then return false end
+  for _, item in ipairs(list) do
+    if tostring(item) == tostring(value) then return true end
+  end
+  return false
+end
+
+local function has_unhandled_condition(rule)
+  local fields = {
+    "domain_suffix", "domain_keyword", "domain_regex", "rule_set",
+    "ip_is_private", "source_ip_is_private", "source_ip_cidr", "inbound",
+    "network", "protocol", "port", "port_range", "process_name", "invert",
+  }
+  for _, field in ipairs(fields) do
+    if rule[field] ~= nil then return true end
+  end
+  if type(rule.domain) == "table" then
+    for _, domain in ipairs(rule.domain) do
+      if type(domain) == "string" and domain:find("geosite") then return true end
+    end
+  end
+  if rule.outbound and type(rule.domain) ~= "table" and type(rule.ip_cidr) ~= "table" then
+    return true
+  end
+  return false
+end
+
+function M.is_quic_logical_reject(rule)
+  if type(rule) ~= "table" or rule.action ~= "reject" then return false end
+  if rule.type ~= "logical" or rule.mode ~= "and" then return false end
+  if type(rule.rules) ~= "table" or #rule.rules ~= 2 then return false end
+  local traffic = rule.rules[1]
+  local domain = rule.rules[2]
+  if type(domain) ~= "table" then return false end
+  if type(traffic) ~= "table" or traffic.type ~= "logical" or traffic.mode ~= "or" then return false end
+  if type(traffic.rules) ~= "table" then return false end
+  local quic = false
+  for _, condition in ipairs(traffic.rules) do
+    if type(condition) == "table" then
+      if list_has(condition.network, "udp") and list_has(condition.port, 443) then
+        quic = true
+      end
+      if list_has(condition.protocol, "quic") then
+        quic = true
+      end
+    end
+  end
+  if not quic then return false end
+  return domain.invert == true and list_has(domain.domain_regex, ".+")
+end
+
+function M.client_decide(env, target, opts)
+  opts = opts or {}
   local tr = env.tr or function(s) return s end
   local c = {
     available = false, core = "", rules_count = 0, rule = nil, outbound = nil,
-    final = false, note_key = "client_cfg_notfound", note = "",
+    final = false, uncertain = false, note_key = "client_cfg_notfound", note = "",
   }
   local raw = M.read_global_json(env)
   if not raw or raw == "" then
@@ -280,23 +552,72 @@ function M.client_decide(env, target)
   end
   local predicted = nil
   local matched_rule = nil
+  local unknown_precondition = false
+  local is_ip = M.family(target) ~= ""
   for _, r in ipairs(rules) do
-    if r.domain then
-      for _, d in ipairs(r.domain) do
-        if d and not d:find("geosite") then
-          local dom = string.gsub(d, "^%-?", "")
-          dom = string.gsub(dom, "^%.", "")
-          if target == dom or string.sub(target, -(string.len(dom) + 1)) == "." .. dom then
-            if r.outbound and type(r.outbound) == "string" and string.len(r.outbound) > 0 then
-              predicted = r.outbound
-              matched_rule = r
+    if type(r) == "table" then
+      local is_quic_rule = M.is_quic_logical_reject(r)
+      if is_quic_rule and opts.proto == "udp" and tostring(opts.port) == "443" and is_ip then
+        if unknown_precondition then
+          c.uncertain = true
+        else
+          predicted = "block"
+        end
+        matched_rule = r
+        break
+      end
+      if not is_quic_rule then
+        local both_conditions = type(r.domain) == "table" and type(r.ip_cidr) == "table"
+        local unsupported_action = r.action and type(r.domain) ~= "table" and type(r.ip_cidr) ~= "table"
+        if has_unhandled_condition(r) or both_conditions or unsupported_action then
+          unknown_precondition = true
+        else
+          if type(r.domain) == "table" then
+            for _, d in ipairs(r.domain) do
+              if type(d) == "string" and not d:find("geosite") then
+                local dom = string.gsub(d, "^%-?", "")
+                dom = string.gsub(dom, "^%.", "")
+                if target == dom or string.sub(target, -(string.len(dom) + 1)) == "." .. dom then
+                  if r.action == "reject" then
+                    predicted = "block"
+                    matched_rule = r
+                  elseif r.outbound and type(r.outbound) == "string" and string.len(r.outbound) > 0 then
+                    predicted = r.outbound
+                    matched_rule = r
+                  end
+                  break
+                end
+              end
             end
-            break
+            if predicted then break end
+          end
+          if not predicted and is_ip and type(r.ip_cidr) == "table" then
+            for _, cidr in ipairs(r.ip_cidr) do
+              if type(cidr) == "string" and M.ip_in_cidr(target, cidr) then
+                if r.action == "reject" then
+                  predicted = "block"
+                  matched_rule = r
+                elseif r.outbound and type(r.outbound) == "string" and string.len(r.outbound) > 0 then
+                  predicted = r.outbound
+                  matched_rule = r
+                end
+                break
+              end
+            end
+            if predicted then break end
           end
         end
       end
-      if predicted then break end
     end
+  end
+  if c.uncertain then
+    c.outbound = "unknown"
+    c.rule = matched_rule and (matched_rule["rule_no"] or matched_rule.id) or nil
+    c.final = false
+    c.note_key = "client_uncertain"
+    c.note = tr(M.note_msgid(c.note_key)) .. " (unknown)"
+    c.available = true
+    return c
   end
   local out = predicted
   local fallback = false
@@ -351,7 +672,7 @@ function M.query(opts, env)
 
   if is_domain then
     local mappings = M.parse_mapping(env.dns_mapping_raw or "")
-    local dd = M.domain_decision(target, mappings, cfg)
+    local dd = M.domain_decision(target, mappings, cfg, port, proto)
     if dd then
       sys.decision = dd.decision
       sys.matched = dd.matched
@@ -394,7 +715,7 @@ function M.query(opts, env)
   end
 
   resp.system = sys
-  resp.client = M.client_decide(env, target)
+  resp.client = M.client_decide(env, target, opts)
   if src ~= "" then
     resp.acl = {
       matched = true, name = "global", use_global_config = true,

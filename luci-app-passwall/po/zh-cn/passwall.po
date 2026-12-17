@@ -2232,6 +2232,9 @@ msgstr "命中中国列表（直连模式）"
 msgid "Shunt node hit"
 msgstr "命中分流节点"
 
+msgid "Proxy drop port hit"
+msgstr "命中代理屏蔽端口"
+
 msgid "Default port goes proxy"
 msgstr "默认端口走代理"
 
@@ -2252,6 +2255,9 @@ msgstr "按当前配置路由估算（仅供参考）"
 
 msgid "No rule matched, uses fallback exit"
 msgstr "未命中规则，使用兜底出口"
+
+msgid "Proxy client rule match is uncertain"
+msgstr "代理客户端规则匹配不确定"
 
 msgid "Previewed with global config (device ACL rules not applied)"
 msgstr "按全局配置预览（未应用设备 ACL 规则）"
