@@ -49,12 +49,54 @@ jobs:
           NO_REFRESH_CHECK: true
           EXTRA_FEEDS: src-git|passwall_dep|https://github.com/Openwrt-Passwall/openwrt-passwall-packages.git^main
 
+      # 25.12 SDK 起包管理器默认从 opkg 切到 apk(USE_APK=y),产物后缀为 .apk;
+      # 24.10 仍产 .ipk。双模式收集,不存在的模式只产生无害 warning
+      - name: Verify artifacts
+        run: |
+          test -n "$(find bin/packages/${{ matrix.arch }} -type f \( -name '*.ipk' -o -name '*.apk' \) 2>/dev/null)" || {
+            echo "::error::No .ipk/.apk artifacts found under bin/packages/${{ matrix.arch }}"
+            exit 1
+          }
+          ls -lh bin/packages/${{ matrix.arch }}/*/
+
       - name: Upload artifacts
         uses: actions/upload-artifact@v6
         with:
           retention-days: 7
           name: ${{ matrix.arch }}-${{ matrix.sdk }}
-          # 收集所有 feed 目录的 ipk:passwall_packages(luci)+ passwall_dep(chinadns-ng 等
+          # 收集所有 feed 目录的产物:passwall_packages(luci)+ passwall_dep(chinadns-ng 等
           # 非 go 依赖)+ packages(xray-core/sing-box/v2ray-geodata 官方版本;passwall
           # 源的新版内核需 go 1.26+,24.10 SDK 仅 1.23 无法编译)+ base/luci(其余依赖)
-          path: bin/packages/${{ matrix.arch }}/*/*.ipk
+          path: |
+            bin/packages/${{ matrix.arch }}/*/*.ipk
+            bin/packages/${{ matrix.arch }}/*/*.apk
+
+  # 滚动发布:每次构建成功后覆盖固定 tag 下的产物,下载链接不变、内容始终最新
+  # (当前仅 x86_64;若 build 矩阵新增架构,此处的 name 前缀需同步)
+  release:
+    name: Release ${{ matrix.sdk }}
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        sdk:
+          - openwrt-24.10
+          - openwrt-25.12
+    steps:
+      - name: Download artifacts
+        uses: actions/download-artifact@v6
+        with:
+          name: x86_64-${{ matrix.sdk }}
+          path: dist
+
+      - name: Publish to rolling release
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
+        with:
+          tag_name: ${{ matrix.sdk }}
+          name: Passwall packages — ${{ matrix.sdk }} (x86_64)
+          files: dist/**/*
+          overwrite_files: true
+          fail_on_unmatched_files: true
