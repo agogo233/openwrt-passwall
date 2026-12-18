@@ -1,12 +1,9 @@
 # 仅构建 luci-app-passwall 本体的轻量 CI:产物只含该 ipk,用于已装好 passwall
 # 依赖的存量路由器更新 app;完整离线安装集(含 go 内核与全部依赖)用
-# cloud-build.yml。
+# cloud-build.yml。本 workflow 仅手动触发(workflow_dispatch),push 时只跑完整构建。
 name: Cloud Build Lite
 
 on:
-  push:
-    branches:
-      - main
   workflow_dispatch:
 
 concurrency:
@@ -28,6 +25,7 @@ jobs:
           - x86_64
         sdk:
           - openwrt-24.10
+          - openwrt-25.12
 
     steps:
       - name: Delete old workflow runs
