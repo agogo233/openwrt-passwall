@@ -182,6 +182,24 @@ local r13 = M.query({ target = "1.2.3.4", port = "443", proto = "udp" }, env12)
 chk("quic uncertain", r13.client.outbound, "unknown")
 chk("quic uncertain flag", r13.client.uncertain, true)
 
+-- 默认 probe 必须抑制 stdout/stderr，避免 nft 命中输出污染 CGI 响应
+local probed = {}
+local env13 = make_env({})
+env13._probe = nil
+env13.sys = {
+	call = function(cmd)
+		probed[#probed + 1] = cmd
+		return 1
+	end,
+}
+M.query({ target = "1.2.3.4", port = "", proto = "tcp" }, env13)
+local all_quiet = #probed > 0
+for _, cmd in ipairs(probed) do
+	if not cmd:match(">/dev/null%s+2>&1%s*$") then all_quiet = false end
+end
+chk("default probe ran", #probed > 0, true)
+chk("default probe suppresses output", all_quiet, true)
+
 print(string.format("flow-test: %d passed, %d failed", pass, fail))
 if fail > 0 then os.exit(1) end
 return { pass = pass, fail = fail }

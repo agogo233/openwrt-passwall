@@ -191,7 +191,23 @@ local api = map.api
 			+ "&proto=" + encodeURIComponent(proto)
 			+ stick;
 		fetch(url)
-			.then(function(resp) { return resp.json(); })
+			.then(function(resp) {
+				return resp.text().then(function(text) {
+					var data = null;
+					if (text) {
+						try { data = JSON.parse(text); } catch (e) {}
+					}
+					if (!data || typeof data !== "object" || typeof data.code !== "number") {
+						var plain = (text || "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
+						if (plain.length > 160) plain = plain.slice(0, 160) + "...";
+						var msg = "HTTP " + resp.status + (resp.statusText ? " " + resp.statusText : "");
+						if (plain) msg += ": " + plain;
+						if (resp.status === 502 || resp.status === 504) msg += " (<%:Server returned a non-JSON response (possibly script timeout or backend error).%>)";
+						throw new Error(msg);
+					}
+					return data;
+				});
+			})
 			.then(function(data) {
 				var out = document.getElementById("rq_result");
 				if (data.code === 0) {
@@ -204,7 +220,7 @@ local api = map.api
 					+ (data.family ? ', ' + rqEsc(data.family) : "")
 					+ ")"
 					+ (data.port ? ' :' + rqEsc(data.port) : "")
-					+ ' / ' + rqEsc(data.proto.toUpperCase()) + "</div>";
+					+ ' / ' + rqEsc((data.proto || "").toUpperCase()) + "</div>";
 				html += "</div>";
 				html += '<div class="rq-sec">' + rqRenderSys(data.system) + "</div>";
 				html += '<div class="rq-sec">' + rqRenderClient(data.client) + "</div>";

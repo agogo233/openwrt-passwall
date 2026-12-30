@@ -361,14 +361,22 @@ function resolve_domain(domain, dns)
 	address = (address or dns):gsub("^%[(.-)%]$", "%1")
 	port = port or "53"
 	local server = datatypes.ip6addr(address) and ("[" .. address .. "]") or address
-	local dns_servers = {server .. ":" .. port, address .. "#" .. port, "223.5.5.5"}
+	local modern_syntax = server .. ":" .. port
+	local legacy_syntax = address .. "#" .. port
 	local version = sys.exec("LC_ALL=C busybox nslookup -v 2>&1"):match("BusyBox v(%d+%.%d+%.%d+)")
-	if version and compare_versions(version, "<", "1.35.0") then
-		dns_servers[1], dns_servers[2] = dns_servers[2], dns_servers[1]
+	local legacy_first = version and compare_versions(version, "<", "1.35.0")
+	local dns_servers
+	if legacy_first then
+		dns_servers = { legacy_syntax, modern_syntax }
+	else
+		dns_servers = { modern_syntax, legacy_syntax }
+	end
+	if address ~= "223.5.5.5" or port ~= "53" then
+		dns_servers[#dns_servers + 1] = "223.5.5.5"
 	end
 	local rc, result
 	for _, dns_server in ipairs(dns_servers) do
-		rc, result = exec_call_as_direct("LC_ALL=C busybox nslookup " .. util.shellquote(domain) .. " " .. util.shellquote(dns_server))
+		rc, result = exec_call_as_direct("LC_ALL=C timeout 3 busybox nslookup " .. util.shellquote(domain) .. " " .. util.shellquote(dns_server))
 		local ips, seen, answer = {}, {}, false
 		for line in result:gmatch("[^\r\n]+") do
 			if line:match("^%s*Name:") then answer = true end

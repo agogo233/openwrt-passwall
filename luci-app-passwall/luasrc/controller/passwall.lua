@@ -1190,7 +1190,7 @@ function subscribe_del_node()
 	http.status(200, "OK")
 end
 
-function route_query_action()
+local function route_query_action_impl()
 	local engine = require "luci.passwall.route_query_engine"
 	local opts = {
 		target = http.formvalue("target") or "",
@@ -1330,11 +1330,17 @@ function route_query_action()
 		end
 	end
 
-	local function resp(d)
-		http.prepare_content("application/json")
-		http.write(jsonStringify(d or {}))
+	return data
+end
+
+function route_query_action()
+	local ok, data = pcall(route_query_action_impl)
+	if ok then
+		http_write_json(data or {})
+	else
+		api.echolog("route_query_action error:", tostring(data))
+		http_write_json({ code = 0, message = "Route query failed: " .. tostring(data) })
 	end
-	resp(data)
 end
 
 function subscribe_del_all()

@@ -167,7 +167,9 @@ end
 function M.make_hit(backend, env)
   local probe = env._probe
   if not probe then
-    probe = function(cmd) return env.sys.call(cmd) end
+    probe = function(cmd)
+      return env.sys.call(cmd .. " >/dev/null 2>&1")
+    end
   end
   return function(set_base, target)
     local is6 = M.family(target) == "ipv6"

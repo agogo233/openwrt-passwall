@@ -2858,3 +2858,6 @@ msgstr "訂閱轉換：檢測到 Clash 訂閱，正在轉換…"
 
 msgid "Subscription conversion: discard node %s, conversion failed."
 msgstr "訂閱轉換：捨棄節點 %s，轉換失敗。"
+
+msgid "Server returned a non-JSON response (possibly script timeout or backend error)."
+msgstr "伺服器回傳了非 JSON 回應（可能腳本逾時或後端異常）。"

@@ -2988,3 +2988,6 @@ msgstr "订阅转换：检测到 Clash 订阅，正在转换……"
 
 msgid "Subscription conversion: discard node %s, conversion failed."
 msgstr "订阅转换：丢弃节点 %s，转换失败。"
+
+msgid "Server returned a non-JSON response (possibly script timeout or backend error)."
+msgstr "服务器返回了非 JSON 响应（可能脚本超时或后端异常）。"
